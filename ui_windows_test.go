@@ -91,25 +91,47 @@ func TestNativeBatch(t *testing.T) {
 					}
 					var pid uint32
 					user32.NewProc("GetWindowThreadProcessId").Call(h, uintptr(unsafe.Pointer(&pid)))
-					if pid != windows.GetCurrentProcessId() || child(h, 2) == 0 {
+					visible, _, _ := user32.NewProc("IsWindowVisible").Call(h)
+					if pid != windows.GetCurrentProcessId() || child(h, 2) == 0 || visible == 0 {
 						continue
 					}
+					// Wait until WM_INITDIALOG has initialized validation and scrolling.
+					user32.NewProc("SendMessageW").Call(h, 0, 0, 0)
 					valid := child(h, 3) == 0
+					if !valid {
+						t.Error("unexpected skip button")
+					}
 					for i, name := range r.Names {
 						enabled, _, _ := user32.NewProc("IsWindowEnabled").Call(child(h, 1))
 						field := uintptr(firstMultiID + 2*i + 1)
 						style, _, _ := user32.NewProc("GetWindowLongW").Call(child(h, field), ^uintptr(15))
-						valid = valid && enabled == 0 && style&0x20 != 0
+						if enabled != 0 || style&0x20 == 0 {
+							t.Errorf("size %d field %d: early save enabled=%d masked=%t", size, i, enabled, style&0x20 != 0)
+							valid = false
+						}
 						value, _ := windows.UTF16PtrFromString(sample + name)
 						user32.NewProc("SetDlgItemTextW").Call(h, field, uintptr(unsafe.Pointer(value)))
 					}
 					if size > visibleRows {
 						user32.NewProc("SendMessageW").Call(h, 0x115, 7, 0)
 						pos, _, _ := user32.NewProc("GetScrollPos").Call(h, 1)
-						valid = valid && int(pos) == size-visibleRows
+						if int(pos) != size-visibleRows {
+							t.Errorf("scroll pos %d expected %d", pos, size-visibleRows)
+							valid = false
+						}
+						var panel, last [4]int32
+						user32.NewProc("GetWindowRect").Call(h, uintptr(unsafe.Pointer(&panel)))
+						user32.NewProc("GetWindowRect").Call(child(h, uintptr(firstMultiID+2*size-1)), uintptr(unsafe.Pointer(&last[0])))
+						if last[1] < panel[1] || last[3] > panel[3] {
+							t.Errorf("field outside panel: %v vs %v", last, panel)
+							valid = false
+						}
 					}
 					enabled, _, _ := user32.NewProc("IsWindowEnabled").Call(child(h, 1))
 					user32.NewProc("PostMessageW").Call(h, wmCommand, id, 0)
+					if enabled == 0 {
+						t.Error("save not enabled after last input")
+					}
 					checked <- valid && enabled != 0
 					return
 				}
@@ -117,7 +139,7 @@ func TestNativeBatch(t *testing.T) {
 			}()
 			values, status := dialog(r)
 			if !<-checked {
-				t.Fatal("mask, navigation or validation failed")
+				t.Errorf("form %d, button %d failed", size, id)
 			}
 			if id == 2 {
 				if status != "cancel" || len(values) != 0 {
