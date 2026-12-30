@@ -2,6 +2,8 @@
 
 Попросите Codex сохранить логин, пароль или API-ключ. В отдельном окне проверьте имя переменной и путь к файлу или репозиторию. Введите значение в скрытое поле и нажмите «Сохранить». В чат вернётся только результат, например `DB_PASSWORD saved to .env.`
 
+<img src="https://raw.githubusercontent.com/aislam23/secret-drop-codex/main/docs/secret-drop-macos.png" width="422" alt="Окно Secret Drop на macOS со скрытым полем для токена Telegram-бота и путём к файлу .env">
+
 Это версия [Secret Drop для Claude Code](https://github.com/aislam23/secret-drop) для локального Codex. Работает без браузера и веб-сервера. Для готовой сборки не нужны Node.js, Python, Go или права администратора.
 
 ## Установка
