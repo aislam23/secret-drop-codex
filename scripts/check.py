@@ -21,17 +21,17 @@ for _ in range(21):
 print("Median guard process time, ms", round(statistics.median(timings), 2), flush=True)
 with tempfile.TemporaryDirectory(prefix="codex test ") as sandbox:
     env = {**os.environ, "CODEX_HOME": sandbox}
+    (pathlib.Path(sandbox)/"config.toml").write_text("""
+model_provider = "localcheck"
+[model_providers.localcheck]
+name = "localcheck"
+base_url = "http://127.0.0.1:1/v1"
+wire_api = "responses"
+request_max_retries = 0
+stream_max_retries = 0
+""")
     for args in [["marketplace", "add", str(root)], ["add", "secret-drop@islamov"]]:
         subprocess.run([codex, "plugin", *args], env=env, check=True, timeout=30)
-    # Only this disposable profile and our reviewed test hook. A failed
-    # guard can reach only the deliberately unavailable loopback endpoint.
-    test = subprocess.run([codex, "exec", "--json", "--skip-git-repo-check", "--ephemeral",
-        "--dangerously-bypass-hook-trust", "-c", 'model_provider="localcheck"',
-        "-c", 'model_providers.localcheck={name="localcheck",base_url="http://127.0.0.1:1/v1",wire_api="responses",request_max_retries=0,stream_max_retries=0}',
-        "password=Only-A-Dummy-For-Test"], stdin=subprocess.DEVNULL, env=env,
-        capture_output=True, timeout=45)
-    assert test.returncode==0 and b'"input_tokens":0' in test.stdout, "Guard failed in Codex"
-    print("Synthetic credential blocked by Codex",flush=True)
     p = subprocess.Popen([codex, "app-server", "--listen", "stdio://"], env=env,
                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8")
     def call(i, method, params):
@@ -64,3 +64,16 @@ with tempfile.TemporaryDirectory(prefix="codex test ") as sandbox:
         except subprocess.TimeoutExpired:
             p.kill()
             p.wait()
+    # Only the reviewed test hook in a throwaway profile. A failed
+    # guard can reach only the unavailable loopback endpoint.
+    with tempfile.TemporaryFile() as log:
+        try:
+            test = subprocess.run([codex, "exec", "--json", "--skip-git-repo-check", "--ephemeral",
+                "--dangerously-bypass-hook-trust", "password=Only-A-Dummy-For-Test"],
+                input=b"", env=env, stdout=log, stderr=subprocess.STDOUT, timeout=30)
+        finally:
+            log.seek(0)
+            result = log.read()
+            print(result[-2000:].decode("utf-8",errors="replace"),flush=True)
+        assert test.returncode==0 and b'"input_tokens":0' in result, "Guard failed in Codex"
+    print("Synthetic credential blocked by Codex",flush=True)
