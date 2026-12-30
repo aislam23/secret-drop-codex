@@ -1,4 +1,5 @@
 """Check the package with an isolated Codex app server. No sign-in or model needed."""
+from contextlib import contextmanager
 import json
 import os
 import pathlib
@@ -19,7 +20,24 @@ for _ in range(21):
     assert not proc.stdout and not proc.stderr
     timings.append(1000*(time.perf_counter()-start))
 print("Median guard process time, ms", round(statistics.median(timings), 2), flush=True)
-with tempfile.TemporaryDirectory(prefix="codex test ") as sandbox:
+@contextmanager
+def test_home():
+    # On Windows a Codex catalog refresh can still be closing Git packfiles
+    # just after app-server exits. Retry cleanup of this test profile only.
+    home = tempfile.TemporaryDirectory(prefix="codex test ")
+    try:
+        yield home.name
+    finally:
+        for attempt in range(21):
+            try:
+                home.cleanup()
+                break
+            except OSError:
+                if attempt == 20:
+                    raise
+                time.sleep(0.5)
+
+with test_home() as sandbox:
     env = {**os.environ, "CODEX_HOME": sandbox}
     (pathlib.Path(sandbox)/"config.toml").write_text("""
 model_provider = "localcheck"
