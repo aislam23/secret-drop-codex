@@ -4,7 +4,7 @@ import (
 	"golang.org/x/sys/windows"
 	"os"
 	"path/filepath"
-	"strings"
+
 	"testing"
 	"time"
 	"unsafe"
@@ -23,8 +23,10 @@ func TestACL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(sd.String(), "D:P") || strings.Count(sd.String(), "(A;") != 1 || !strings.Contains(sd.String(), u.User.Sid.String()) {
-		t.Fatal("expected protected user DACL")
+	if !privateACL(sd, u.User.Sid) {
+		acl, _, _ := sd.DACL()
+		flags, _, _ := sd.Control()
+		t.Fatalf("unexpected ACL after rename: flags=%x entries=%d", flags, acl.AceCount)
 	}
 }
 func TestNativeDialog(t *testing.T) {

@@ -27,18 +27,44 @@ func createPrivate(path string) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	h, err := windows.CreateFile(p, windows.GENERIC_WRITE, 0, &sa, windows.CREATE_NEW, windows.FILE_ATTRIBUTE_NORMAL, 0)
+	h, err := windows.CreateFile(p, windows.GENERIC_WRITE|windows.WRITE_DAC|windows.READ_CONTROL, 0, &sa, windows.CREATE_NEW, windows.FILE_ATTRIBUTE_NORMAL, 0)
 	if err != nil {
 		return nil, err
 	}
 	var flags uint32
 	err = windows.GetVolumeInformationByHandle(h, nil, 0, nil, nil, &flags, nil, 0)
-	if err != nil || flags&windows.FILE_PERSISTENT_ACLS == 0 {
+	if err != nil || flags&windows.FILE_PERSISTENT_ACLS == 0 || !protect(h, sd, user.User.Sid) {
 		windows.CloseHandle(h)
 		os.Remove(path)
 		return nil, unsafeFile
 	}
 	return os.NewFile(uintptr(h), path), nil
+}
+
+func protect(h windows.Handle, sd *windows.SECURITY_DESCRIPTOR, user *windows.SID) bool {
+	acl, _, e := sd.DACL()
+	if e != nil || acl == nil {
+		return false
+	}
+	e = windows.SetSecurityInfo(h, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, acl, nil)
+	if e != nil {
+		return false
+	}
+	actual, e := windows.GetSecurityInfo(h, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
+	return e == nil && privateACL(actual, user)
+}
+
+func privateACL(sd *windows.SECURITY_DESCRIPTOR, user *windows.SID) bool {
+	flags, _, err := sd.Control()
+	if err != nil || flags&windows.SE_DACL_PROTECTED == 0 {
+		return false
+	}
+	acl, _, err := sd.DACL()
+	if err != nil || acl == nil || acl.AceCount != 1 {
+		return false
+	}
+	var ace *windows.ACCESS_ALLOWED_ACE
+	return windows.GetAce(acl, 0, &ace) == nil && ace.Header.AceType == windows.ACCESS_ALLOWED_ACE_TYPE && user.Equals((*windows.SID)(unsafe.Pointer(&ace.SidStart)))
 }
 
 var user32 = windows.NewLazySystemDLL("user32.dll")

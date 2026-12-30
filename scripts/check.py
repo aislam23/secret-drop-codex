@@ -9,7 +9,7 @@ import tempfile
 import time
 
 root = pathlib.Path.cwd()
-codex = shutil.which("codex")
+codex = os.getenv("TEST_CODEX") or shutil.which("codex")
 assert codex
 binary = root / "plugins/secret-drop/bin" / ("secret-drop.exe" if os.name == "nt" else "secret-drop")
 timings = []
@@ -23,6 +23,15 @@ with tempfile.TemporaryDirectory(prefix="codex test ") as sandbox:
     env = {**os.environ, "CODEX_HOME": sandbox}
     for args in [["marketplace", "add", str(root)], ["add", "secret-drop@islamov"]]:
         subprocess.run([codex, "plugin", *args], env=env, check=True, timeout=30)
+    # Only this disposable profile and our reviewed test hook. A failed
+    # guard can reach only the deliberately unavailable loopback endpoint.
+    test = subprocess.run([codex, "exec", "--json", "--skip-git-repo-check", "--ephemeral",
+        "--dangerously-bypass-hook-trust", "-c", 'model_provider="localcheck"',
+        "-c", 'model_providers.localcheck={name="localcheck",base_url="http://127.0.0.1:1/v1",wire_api="responses",request_max_retries=0,stream_max_retries=0}',
+        "password=Only-A-Dummy-For-Test"], stdin=subprocess.DEVNULL, env=env,
+        capture_output=True, timeout=45)
+    assert test.returncode==0 and b'"input_tokens":0' in test.stdout, "Guard failed in Codex"
+    print("Synthetic credential blocked by Codex",flush=True)
     p = subprocess.Popen([codex, "app-server", "--listen", "stdio://"], env=env,
                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8")
     def call(i, method, params):

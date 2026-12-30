@@ -54,7 +54,7 @@ func TestLocal(t *testing.T) {
 			t.Fatal("save")
 		}
 		check(t, r, r.File, "# keep\r\nexport MY_LOGIN='"+sample+"'\r\nOTHER=1\r\n")
-		check(t, r, ".gitignore", "/other\r\n# keep\r\n/.env\r\n")
+		check(t, r, ".gitignore", "/other\r\n# keep\r\n/.env\r\n/.env.secret-drop-*\r\n")
 	}
 	runGit(t, r, "check-ignore", "-q", r.File)
 	if runtime.GOOS != "windows" {

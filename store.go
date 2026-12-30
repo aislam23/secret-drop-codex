@@ -182,10 +182,17 @@ func read(path string) ([]byte, error) {
 	return b, nil
 }
 
-func replace(path string, old, data []byte) bool {
+func replace(r request, path string, old, data []byte) bool {
 	var nonce [16]byte
 	rand.Read(nonce[:])
 	tmp := filepath.Join(filepath.Dir(path), ".env.secret-drop-"+hex.EncodeToString(nonce[:]))
+	// A power loss can leave the staging file behind. Verify the exact
+	// staging path before writing any secret bytes to it.
+	if filepath.Base(path) == r.File && inRepo(r.Directory) {
+		if _, ok := git(r, "check-ignore", "-q", "--", filepath.Base(tmp)); !ok {
+			return false
+		}
+	}
 	f, err := createPrivate(tmp)
 	if err != nil {
 		return false
@@ -227,19 +234,27 @@ func save(r request, value string) bool {
 	if err != nil {
 		return false
 	}
-	line := "/" + r.File
 	inGit := inRepo(r.Directory)
-	ignored := false
-	if inGit {
-		_, ignored = git(r, "check-ignore", "-q", "--", r.File)
+	additions := []string{}
+	for _, entry := range []string{r.File, ".env.secret-drop-*"} {
+		line := "/" + entry
+		if containsLine(b, line) {
+			continue
+		}
+		if entry == r.File && inGit {
+			if _, ignored := git(r, "check-ignore", "-q", "--", r.File); ignored {
+				continue
+			}
+		}
+		additions = append(additions, line)
 	}
-	if !ignored && !containsLine(b, line) {
+	if len(additions) > 0 {
 		nl := newline(b)
 		s := string(b)
 		if s != "" && !strings.HasSuffix(s, "\n") {
 			s += nl
 		}
-		if !replace(ignore, b, []byte(s+line+nl)) {
+		if !replace(r, ignore, b, []byte(s+strings.Join(additions, nl)+nl)) {
 			return false
 		}
 	}
@@ -248,7 +263,7 @@ func save(r request, value string) bool {
 			return false
 		}
 	}
-	return safeDestination(r) && replace(path, original, updated)
+	return safeDestination(r) && replace(r, path, original, updated)
 }
 
 func containsLine(b []byte, l string) bool {
