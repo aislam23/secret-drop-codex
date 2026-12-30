@@ -53,6 +53,16 @@ stream_max_retries = 0
         guard = next(h for h in hooks if h["pluginId"] == "secret-drop@islamov")
         assert guard["eventName"] == "userPromptSubmit" and guard["trustStatus"] == "untrusted"
         print("Registered hook", guard["command"],flush=True)
+        if os.name == "nt":
+            # Exercise the actual command with Codex's PowerShell invocation and a path with spaces.
+            plugin_root = pathlib.Path(guard["sourcePath"]).parent.parent
+            for message, blocked in [("Please open Secret Drop", False), ("password=Sample-only!", True)]:
+                check = subprocess.run(["pwsh", "-NoProfile", "-Command", guard["command"]],
+                    env={**env, "PLUGIN_ROOT":str(plugin_root)},
+                    input=json.dumps({"prompt":message}).encode(), capture_output=True, timeout=10)
+                assert check.returncode == 0 and not check.stderr, "Windows hook did not start"
+                assert (json.loads(check.stdout)["decision"]=="block") if blocked else not check.stdout
+            print("PowerShell hook passed", flush=True)
         servers = call(3, "mcpServerStatus/list", {"detail":"toolsAndAuthOnly"})["data"]
         assert any("request_secret" in s["tools"] for s in servers)
         assert any(s["name"] == "secret-drop:secret" for e in call(4,"skills/list",{})["data"] for s in e["skills"])
