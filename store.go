@@ -30,8 +30,24 @@ func (r *request) validate() bool {
 	if r.Language == "" {
 		r.Language = "ru"
 	}
-	if !namePattern.MatchString(r.Name) || suspicious(r.Name) || (r.Language != "ru" && r.Language != "en") {
+	if (r.Language != "ru" && r.Language != "en") || (r.Name != "" && r.Names != nil) {
 		return false
+	}
+	fields := r.fields()
+	if len(fields) < 1 || len(fields) > maxFields {
+		return false
+	}
+	seen := make(map[string]bool, len(fields))
+	for _, key := range fields {
+		normalized := strings.ToUpper(key)
+		if !namePattern.MatchString(key) || suspicious(key) || seen[normalized] || (r.Target != "env" && strings.HasPrefix(normalized, "GITHUB_")) {
+			return false
+		}
+		seen[normalized] = true
+	}
+	if r.Names != nil && len(fields) == 1 {
+		r.Name = fields[0]
+		r.Names = nil
 	}
 	switch r.Target {
 	case "env":
@@ -39,7 +55,7 @@ func (r *request) validate() bool {
 			return false
 		}
 	case "github", "both":
-		if !repoPattern.MatchString(r.Repo) || strings.HasPrefix(strings.ToUpper(r.Name), "GITHUB_") || strings.HasSuffix(r.Repo, ".") {
+		if !repoPattern.MatchString(r.Repo) || strings.HasSuffix(r.Repo, ".") {
 			return false
 		}
 		if r.Target == "github" && r.File != "" {
@@ -73,11 +89,16 @@ func (r *request) validate() bool {
 }
 
 func handle(r request, ask promptFunc, send uploadFunc) (string, bool) {
+	// Bound the whole operation, including a sequence of gh processes, within
+	// the host tool timeout. Never continue uploading indefinitely after input.
+	ctx, cancel := context.WithTimeout(context.Background(), 290*time.Second)
+	defer cancel()
 	local := r.Target != "github"
 	if local && !safeDestination(r) {
 		return "Cannot verify destination. Check Git, file type and tracking before retrying.", true
 	}
-	value, status := ask(r)
+	values, status := ask(r)
+	defer clear(values)
 	switch status {
 	case "skip":
 		return "Skipped.", false
@@ -87,27 +108,45 @@ func handle(r request, ask promptFunc, send uploadFunc) (string, bool) {
 	default:
 		return "Secure dialog unavailable. Nothing saved.", true
 	}
-	if value == "" || len(value) > 16384 || strings.ContainsAny(value, "\x00\r\n") || !utf8.ValidString(value) {
-		return "Expected a nonempty single line, up to 16 KiB. Nothing saved.", true
+	fields := r.fields()
+	if len(values) != len(fields) {
+		return "Incomplete input. Nothing saved.", true
+	}
+	for _, value := range values {
+		if value == "" || len(value) > 16384 || strings.ContainsAny(value, "\x00\r\n") || !utf8.ValidString(value) {
+			return "Each field requires one nonempty line, up to 16 KiB. Nothing saved.", true
+		}
 	}
 	done := ""
 	if local {
-		if !save(r, value) {
+		if !save(r, values...) {
 			return "Local save refused. Check Git, permissions, dotenv syntax and concurrent edits. GitHub unchanged.", true
 		}
-		done = r.Name + " saved to " + r.File + ". "
+		done = strings.Join(fields, ", ") + " saved to " + r.File + ". "
 	}
 	if r.Target != "env" {
-		if !send(r, value) {
-			return done + "GitHub upload not confirmed. Check gh login and repository access.", true
+		// GitHub updates one secret at a time. Stop at the first unconfirmed upload.
+		for i, key := range fields {
+			one := r
+			one.Name, one.Names = key, nil
+			if ctx.Err() != nil || !send(ctx, one, values[i]) {
+				if i > 0 {
+					done += strings.Join(fields[:i], ", ") + " saved to GitHub Actions. "
+				}
+				done += key + ": GitHub upload not confirmed. Check gh login and repository access."
+				if i+1 < len(fields) {
+					done += " Not attempted: " + strings.Join(fields[i+1:], ", ") + "."
+				}
+				return done, true
+			}
 		}
-		done += r.Name + " saved to GitHub Actions."
+		done += strings.Join(fields, ", ") + " saved to GitHub Actions."
 	}
 	return strings.TrimSpace(done), false
 }
 
-func upload(r request, value string) bool {
-	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+func upload(parent context.Context, r request, value string) bool {
+	ctx, cancel := context.WithTimeout(parent, 25*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "gh", "secret", "set", r.Name, "--repo", "github.com/"+r.Repo)
 	cmd.Env = append(os.Environ(), "GH_HOST=github.com", "GH_PROMPT_DISABLED=1", "GH_DEBUG=", "GH_NO_UPDATE_NOTIFIER=1")
@@ -209,7 +248,10 @@ func replace(r request, path string, old, data []byte) bool {
 	return err == nil && bytes.Equal(current, old) && os.Rename(tmp, path) == nil
 }
 
-func save(r request, value string) bool {
+func save(r request, values ...string) bool {
+	if len(values) != len(r.fields()) || len(values) == 0 {
+		return false
+	}
 	lock := filepath.Join(r.Directory, ".secret-drop.lock")
 	f, err := createPrivate(lock)
 	if err != nil {
@@ -225,7 +267,7 @@ func save(r request, value string) bool {
 	if err != nil {
 		return false
 	}
-	updated, ok := upsert(original, r.Name, value)
+	updated, ok := upsertAll(original, r.fields(), values)
 	if !ok {
 		return false
 	}
@@ -302,10 +344,14 @@ func quote(s string) (string, bool) {
 
 // Reject ambiguous multiline files and duplicate assignments instead of
 // replacing what could be a line inside somebody else's quoted string.
-func upsert(b []byte, name, value string) ([]byte, bool) {
-	q, ok := quote(value)
-	if !ok {
-		return nil, false
+func upsertAll(b []byte, fields, values []string) ([]byte, bool) {
+	quoted := make(map[string]string, len(fields))
+	for i, key := range fields {
+		q, ok := quote(values[i])
+		if !ok {
+			return nil, false
+		}
+		quoted[key] = q
 	}
 	nl := newline(b)
 	s := strings.TrimSuffix(string(b), nl)
@@ -313,7 +359,7 @@ func upsert(b []byte, name, value string) ([]byte, bool) {
 	if s != "" {
 		lines = strings.Split(s, nl)
 	}
-	found := false
+	found := make(map[string]bool, len(fields))
 	for i, line := range lines {
 		t := strings.TrimSpace(line)
 		if t == "" || strings.HasPrefix(t, "#") {
@@ -333,16 +379,19 @@ func upsert(b []byte, name, value string) ([]byte, bool) {
 				return nil, false
 			}
 		}
-		if m[2] == name {
-			if found {
+		name := m[2]
+		if q, ok := quoted[name]; ok {
+			if found[name] {
 				return nil, false
 			}
 			lines[i] = m[1] + name + "=" + q
-			found = true
+			found[name] = true
 		}
 	}
-	if !found {
-		lines = append(lines, name+"="+q)
+	for _, name := range fields {
+		if !found[name] {
+			lines = append(lines, name+"="+quoted[name])
+		}
 	}
 	result := []byte(strings.Join(lines, nl) + nl)
 	return result, len(result) <= 1<<20

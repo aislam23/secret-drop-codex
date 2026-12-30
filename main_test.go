@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -95,7 +96,7 @@ func TestRefuseSymlinks(t *testing.T) {
 }
 func TestAmbiguous(t *testing.T) {
 	for _, s := range []string{"X=1\nX=2", "Y='line\nX=value\n'", "bad file", "Y=\"broken", "Y=`start\nX=still quoted\n`"} {
-		if _, ok := upsert([]byte(s), "X", sample); ok {
+		if _, ok := upsertAll([]byte(s), []string{"X"}, []string{sample}); ok {
 			t.Fatal("ambiguous")
 		}
 	}
@@ -155,7 +156,7 @@ func TestAbort(t *testing.T) {
 	r.Target = "both"
 	r.Repo = "owner/example"
 	for _, result := range []string{"cancel", "skip", "error", "save"} {
-		handle(r, func(request) (string, string) { return "", result }, func(request, string) bool { t.Fatal("sent"); return true })
+		handle(r, func(request) ([]string, string) { return []string{""}, result }, func(context.Context, request, string) bool { t.Fatal("sent"); return true })
 		entries, _ := os.ReadDir(r.Directory)
 		if len(entries) > 0 {
 			t.Fatal("unexpected changes")
@@ -182,7 +183,10 @@ func TestMCP(t *testing.T) {
 			}
 		}
 		asked, sent := 0, 0
-		serve(&in, &out, func(request) (string, string) { asked++; return sample, "save" }, func(q request, v string) bool { sent++; return v == sample && q.Repo == "owner/repo" })
+		serve(&in, &out, func(request) ([]string, string) { asked++; return []string{sample}, "save" }, func(_ context.Context, q request, v string) bool {
+			sent++
+			return v == sample && q.Repo == "owner/repo"
+		})
 		s := out.String()
 		if strings.Contains(s, sample) || strings.Contains(s, "forbidden") || asked != 1 || strings.Count(s, "\n") != 4 || !strings.Contains(s, "saved") || !strings.Contains(s, "Invalid parameters") {
 			t.Error("unsafe RPC response")
@@ -201,7 +205,7 @@ func TestUploadFailure(t *testing.T) {
 	r := local(t)
 	r.Target = "both"
 	r.Repo = "owner/repo"
-	msg, failed := handle(r, func(request) (string, string) { return sample, "save" }, func(request, string) bool { return false })
+	msg, failed := handle(r, func(request) ([]string, string) { return []string{sample}, "save" }, func(context.Context, request, string) bool { return false })
 	if !failed || !strings.Contains(msg, "saved to .env") || strings.Contains(msg, sample) {
 		t.Fatal("partial result")
 	}

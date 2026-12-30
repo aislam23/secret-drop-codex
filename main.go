@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"os"
@@ -10,19 +11,29 @@ import (
 	"strings"
 )
 
-const version = "0.1.0"
+const version = "0.2.0"
+const maxFields = 32
 
 type obj = map[string]any
 type request struct {
-	Name      string `json:"name"`
-	Directory string `json:"directory"`
-	File      string `json:"file"`
-	Target    string `json:"target"`
-	Repo      string `json:"repo"`
-	Language  string `json:"language"`
+	Name      string   `json:"name"`
+	Names     []string `json:"names"`
+	Directory string   `json:"directory"`
+	File      string   `json:"file"`
+	Target    string   `json:"target"`
+	Repo      string   `json:"repo"`
+	Language  string   `json:"language"`
 }
-type promptFunc func(request) (string, string)
-type uploadFunc func(request, string) bool
+
+func (r request) fields() []string {
+	if r.Names != nil {
+		return r.Names
+	}
+	return []string{r.Name}
+}
+
+type promptFunc func(request) ([]string, string)
+type uploadFunc func(context.Context, request, string) bool
 
 func main() {
 	if len(os.Args) != 2 {
@@ -76,10 +87,11 @@ func suspicious(s string) bool {
 }
 
 func tool() obj {
-	return obj{"name": "request_secret", "description": "Open one local masked Secret Drop window. Pass only the variable name and destination. Never send a value in arguments, ask for it in chat, inspect the window, or read back secrets. GitHub requires explicit consent. Call sequentially.",
-		"inputSchema": obj{"type": "object", "additionalProperties": false, "required": []string{"name", "directory"},
+	return obj{"name": "request_secret", "description": "Open ONE local masked Secret Drop window. For multiple credentials with the same destination, call once with names (an array of variable names). For one credential use name. Supply exactly one of name or names. Never send a value in arguments, ask for it in chat, inspect the window, or read back secrets. GitHub requires explicit consent.",
+		"inputSchema": obj{"type": "object", "additionalProperties": false, "required": []string{"directory"},
 			"properties": obj{
-				"name":      obj{"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$"},
+				"name":      obj{"type": "string", "pattern": namePattern.String(), "description": "One variable name. Omit when using names."},
+				"names":     obj{"type": "array", "minItems": 1, "maxItems": maxFields, "uniqueItems": true, "items": obj{"type": "string", "pattern": namePattern.String()}, "description": "All variable names for one destination, in display order. Never include values."},
 				"directory": obj{"type": "string", "description": "Absolute path to the current local project directory."},
 				"target":    obj{"type": "string", "enum": []string{"env", "github", "both"}, "default": "env"},
 				"file":      obj{"type": "string", "description": "Basename .env or .env.suffix. Default .env."},

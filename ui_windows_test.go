@@ -63,8 +63,76 @@ func TestNativeDialog(t *testing.T) {
 			verified <- false
 		}()
 		v, status := dialog(r)
-		if !<-verified || status != []string{"", "save", "cancel", "skip"}[id] || id == 1 && v != sample || id != 1 && v != "" {
+		if !<-verified || status != []string{"", "save", "cancel", "skip"}[id] || id == 1 && (len(v) != 1 || v[0] != sample) || id != 1 && len(v) != 0 {
 			t.Fatal("secure control or action failed")
+		}
+	}
+}
+
+func TestNativeBatch(t *testing.T) {
+	if os.Getenv("GITHUB_ACTIONS") != "true" {
+		t.Skip("isolated runner only")
+	}
+	for _, size := range []int{3, 9} {
+		for _, id := range []uintptr{1, 2} {
+			r := local(t)
+			r.Name = ""
+			for i := range size {
+				r.Names = append(r.Names, "KEY_"+string(rune('A'+i)))
+			}
+			checked := make(chan bool, 1)
+			go func() {
+				title, _ := windows.UTF16PtrFromString("Secret Drop")
+				for range 200 {
+					time.Sleep(25 * time.Millisecond)
+					h, _, _ := user32.NewProc("FindWindowW").Call(0, uintptr(unsafe.Pointer(title)))
+					if h == 0 {
+						continue
+					}
+					var pid uint32
+					user32.NewProc("GetWindowThreadProcessId").Call(h, uintptr(unsafe.Pointer(&pid)))
+					if pid != windows.GetCurrentProcessId() || child(h, 2) == 0 {
+						continue
+					}
+					valid := child(h, 3) == 0
+					for i, name := range r.Names {
+						enabled, _, _ := user32.NewProc("IsWindowEnabled").Call(child(h, 1))
+						field := uintptr(firstMultiID + 2*i + 1)
+						style, _, _ := user32.NewProc("GetWindowLongW").Call(child(h, field), ^uintptr(15))
+						valid = valid && enabled == 0 && style&0x20 != 0
+						value, _ := windows.UTF16PtrFromString(sample + name)
+						user32.NewProc("SetDlgItemTextW").Call(h, field, uintptr(unsafe.Pointer(value)))
+					}
+					if size > visibleRows {
+						user32.NewProc("SendMessageW").Call(h, 0x115, 7, 0)
+						pos, _, _ := user32.NewProc("GetScrollPos").Call(h, 1)
+						valid = valid && int(pos) == size-visibleRows
+					}
+					enabled, _, _ := user32.NewProc("IsWindowEnabled").Call(child(h, 1))
+					user32.NewProc("PostMessageW").Call(h, wmCommand, id, 0)
+					checked <- valid && enabled != 0
+					return
+				}
+				checked <- false
+			}()
+			values, status := dialog(r)
+			if !<-checked {
+				t.Fatal("mask, navigation or validation failed")
+			}
+			if id == 2 {
+				if status != "cancel" || len(values) != 0 {
+					t.Fatal("cancel failed")
+				}
+			} else {
+				if status != "save" || len(values) != size {
+					t.Fatal("save failed")
+				}
+				for i, name := range r.Names {
+					if values[i] != sample+name {
+						t.Fatal("wrong field order")
+					}
+				}
+			}
 		}
 	}
 }

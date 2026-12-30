@@ -82,7 +82,12 @@ stream_max_retries = 0
                 assert (json.loads(check.stdout)["decision"]=="block") if blocked else not check.stdout
             print("PowerShell hook passed", flush=True)
         servers = call(3, "mcpServerStatus/list", {"detail":"toolsAndAuthOnly"})["data"]
-        assert any("request_secret" in s["tools"] for s in servers)
+        server = next(s for s in servers if "request_secret" in s["tools"])
+        manifest = json.loads((root / "plugins/secret-drop/plugin.json").read_text(encoding="utf-8"))
+        assert server["serverInfo"]["version"] == manifest["version"]
+        schema = server["tools"]["request_secret"]["inputSchema"]
+        assert schema["properties"]["names"]["type"] == "array"
+        assert "name" in schema["properties"] and "name" not in schema["required"]
         assert any(s["name"] == "secret-drop:secret" for e in call(4,"skills/list",{})["data"] for s in e["skills"])
         print("Codex found the skill, hook and request_secret", flush=True)
     finally:

@@ -2,37 +2,44 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"time"
 )
 
 func createPrivate(path string) (*os.File, error) {
 	return os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 }
-func dialog(r request) (string, string) {
+func dialog(r request) ([]string, string) {
 	exe, err := os.Executable()
 	if err != nil {
-		return "", "error"
+		return nil, "error"
 	}
 	l := display(r)
-	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), r.inputTimeout())
 	defer cancel()
-	cmd := exec.CommandContext(ctx, filepath.Join(filepath.Dir(exe), "secret-window"), l.title, l.body, l.save, l.skip, l.cancel)
-	// Only a private pipe between the two executables carries the result.
-	raw, err := cmd.Output()
-	if err != nil || len(raw) == 0 {
-		return "", "error"
+	args := []string{l.title, l.body, l.save, l.skip, l.cancel}
+	if len(r.fields()) > 1 {
+		args = append(args, r.fields()...)
 	}
+	cmd := exec.CommandContext(ctx, filepath.Join(filepath.Dir(exe), "secret-window"), args...)
+	// Only the private pipe from the native window carries the values.
+	raw, err := cmd.Output()
 	defer clear(raw)
+	if err != nil || len(raw) == 0 {
+		return nil, "error"
+	}
 	switch raw[0] {
 	case '1':
-		return string(raw[1:]), "save"
+		var values []string
+		if json.Unmarshal(raw[1:], &values) == nil {
+			return values, "save"
+		}
 	case '2':
-		return "", "skip"
+		return nil, "skip"
 	case '3':
-		return "", "cancel"
+		return nil, "cancel"
 	}
-	return "", "error"
+	return nil, "error"
 }
