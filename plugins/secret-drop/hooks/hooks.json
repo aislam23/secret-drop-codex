@@ -1,0 +1,12 @@
+{
+  "hooks": {
+    "UserPromptSubmit": [{
+      "hooks": [{
+        "type": "command",
+        "command": "\"$PLUGIN_ROOT/bin/secret-drop\" guard",
+        "commandWindows": "\"%PLUGIN_ROOT%\\bin\\secret-drop.exe\" guard",
+        "timeout": 5
+      }]
+    }]
+  }
+}
