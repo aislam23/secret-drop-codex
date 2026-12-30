@@ -1,0 +1,10 @@
+{
+  "name": "islamov",
+  "interface": {"displayName": "Artem Islamov"},
+  "plugins": [{
+    "name": "secret-drop",
+    "source": {"source": "local", "path": "./plugins/secret-drop"},
+    "policy": {"installation": "AVAILABLE", "authentication": "ON_INSTALL"},
+    "category": "Developer Tools"
+  }]
+}
