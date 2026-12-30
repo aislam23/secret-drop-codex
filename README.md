@@ -6,21 +6,21 @@
 
 ## Установка
 
-Понадобятся Codex CLI с командой `codex plugin`, Git и доступ к этому приватному репозиторию. Проверено с CLI 0.177.4. Выполните одну команду для своей платформы, затем установите плагин. Для SSH нужен настроенный доступ к GitHub.
+Понадобятся Codex CLI с командой `codex plugin` и Git. Проверено с CLI 0.177.4. Выполните одну команду для своей платформы, затем установите плагин. Для скачивания не нужен аккаунт GitHub.
 
 **macOS · Apple Silicon и Intel**
 
 ```sh
-codex plugin marketplace add git@github.com:aislam23/secret-drop-codex.git --ref macos
+codex plugin marketplace add https://github.com/aislam23/secret-drop-codex.git --ref macos
 ```
 
 **Windows · x64** (в PowerShell)
 
 ```powershell
-codex plugin marketplace add git@github.com:aislam23/secret-drop-codex.git --ref windows
+codex plugin marketplace add https://github.com/aislam23/secret-drop-codex.git --ref windows
 ```
 
-Для Windows на ARM замените `windows` на `windows-arm64`. Для Git через HTTPS замените SSH-адрес на `https://github.com/aislam23/secret-drop-codex.git`.
+Для Windows на ARM замените `windows` на `windows-arm64`.
 
 **На обеих системах**
 
