@@ -1,0 +1,17 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "secret-drop",
+  "version": "0.1.0",
+  "description": "Save credentials in a local masked dialog for .env or GitHub Actions.",
+  "extensions": {
+    "com.openai": {
+      "hooks": "./hooks/hooks.json",
+      "interface": {
+        "displayName": "Secret Drop",
+        "developerName": "Artem Islamov",
+        "shortDescription": "Сохраняйте пароли и ключи без вставки в чат.",
+        "defaultPrompt": ["Сохрани логин и пароль в .env через Secret Drop", "Добавь ключ в GitHub Secrets через Secret Drop"]
+      }
+    }
+  }
+}

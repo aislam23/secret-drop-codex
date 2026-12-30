@@ -1,0 +1,7 @@
+.env
+.env.*
+.DS_Store
+/dist/
+/plugins/secret-drop/bin/
+/secret-drop-codex
+/secret-drop-codex.exe

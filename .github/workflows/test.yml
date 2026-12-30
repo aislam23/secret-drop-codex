@@ -1,0 +1,24 @@
+name: Native checks
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: go test -v -timeout 90s ./...
+      - run: go vet ./...
+      - run: ./scripts/build-windows.ps1
+      - run: npm install --global @openai/codex@0.177.4
+      - run: python scripts/check.py
